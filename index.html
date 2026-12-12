@@ -37,10 +37,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .opts label{display:flex;align-items:center;gap:8px;background:var(--panel);border-radius:12px;padding:0 12px;min-height:44px;font-size:15px}
 .opts input{width:20px;height:20px;accent-color:var(--acc)}
 .opts select{background:transparent;padding:0 4px;font-size:16px}
+.opts option{background:var(--panel)}
 .primary{width:100%;background:var(--acc);color:#fff;font-weight:600;font-size:18px;min-height:54px}
 .primary:disabled{opacity:.6}
 #status{color:var(--mute);font-size:14px;min-height:22px;margin-top:10px}
 .note{color:var(--mute);font-size:13px;margin-top:18px}
+.note a{color:var(--mute)}
 </style>
 <main id="setup">
   <h1>Form <b>check</b></h1>
@@ -49,18 +51,19 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   <div class="tip" id="tip"></div>
   <div class="opts">
     <label><input type="checkbox" id="voice" checked> Voice cues</label>
+    <label>Level <select id="level"><option value="beginner">Beginner</option><option value="pro">Pro</option></select></label>
     <label>Camera <select id="cam"><option value="user">Front</option><option value="environment">Back</option></select></label>
-    <label>Model <select id="model"><option value="lite">Fast</option><option value="full">Accurate</option></select></label>
+    <label>Model <select id="model"><option value="full">Accurate</option><option value="lite">Fast</option><option value="heavy">Max (slow)</option></select></label>
   </div>
   <button class="primary" id="go">Start camera</button>
   <p id="status" aria-live="polite"></p>
-  <p class="note">Angle limits are general guidelines for healthy adults, not a coach's eye. If something hurts, stop.</p>
+  <p class="note">Rules adapted from LearnOpenCV's squat analyzer and NgoQuocBao1010/Exercise-Correction. They're general guidelines for healthy adults, not a coach's eye. If something hurts, stop.</p>
 </main>
 
 <style>
 #live{position:fixed;inset:0;background:#000;overflow:hidden}
+#vid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #cv{position:absolute;inset:0;width:100%;height:100%}
-#vid{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .hud{position:absolute;left:0;right:0;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:max(12px,env(safe-area-inset-top)) 14px 0}
 .chip{background:rgba(14,17,22,.78);backdrop-filter:blur(6px);border-radius:14px;padding:8px 14px}
 .chip small{display:block;color:var(--mute);font-size:12px}
@@ -69,16 +72,17 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 #reps{font:700 56px/0.95 "Barlow Condensed",sans-serif}
 #good{color:var(--ok);font-size:14px;font-weight:600}
 #cue{position:absolute;left:14px;right:14px;bottom:calc(84px + env(safe-area-inset-bottom));text-align:center;font:700 30px/1.1 "Barlow Condensed",sans-serif;padding:14px 16px;border-radius:16px;background:rgba(14,17,22,.82);transition:background .2s}
-#cue.ok{background:rgba(26,110,64,.9)}
+#cue.ok{background:rgba(26,110,64,.92)}
 #cue.bad{background:rgba(170,34,34,.92)}
+#cue.soft{background:rgba(150,104,0,.92)}
 #cue.info{background:rgba(14,17,22,.82)}
 .bar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:10px;padding:10px 14px max(14px,env(safe-area-inset-bottom))}
 .bar button{flex:1;background:rgba(23,28,36,.88);font-weight:600}
 .bar #stop{background:var(--acc);color:#fff}
 </style>
 <section id="live" hidden>
-  <canvas id="cv"></canvas>
   <video id="vid" playsinline muted autoplay></video>
+  <canvas id="cv"></canvas>
   <div class="hud">
     <div class="chip"><div id="exName"></div><small id="sub">Get into position</small></div>
     <div class="chip score"><div id="reps" class="num">0</div><div id="good"></div></div>
@@ -126,227 +130,283 @@ const store = {get(k,d){try{return localStorage.getItem('fc_'+k)??d}catch{return
 
 // ---------- geometry ----------
 const D = 180/Math.PI;
-const ang = (a,b,c) => {const x1=a.x-b.x,y1=a.y-b.y,x2=c.x-b.x,y2=c.y-b.y;const d=Math.hypot(x1,y1)*Math.hypot(x2,y2)||1;return Math.acos(Math.max(-1,Math.min(1,(x1*x2+y1*y2)/d)))*D};
-const fromVert = (a,b) => Math.atan2(Math.abs(b.x-a.x),Math.abs(b.y-a.y))*D;   // 0 = vertical
-const dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
-// landmark ids per side
+const ang2 = (a,b,c) => {const x1=a.x-b.x,y1=a.y-b.y,x2=c.x-b.x,y2=c.y-b.y;const d=Math.hypot(x1,y1)*Math.hypot(x2,y2)||1;return Math.acos(Math.max(-1,Math.min(1,(x1*x2+y1*y2)/d)))*D};
+const ang3 = (a,b,c) => {const x1=a.x-b.x,y1=a.y-b.y,z1=a.z-b.z,x2=c.x-b.x,y2=c.y-b.y,z2=c.z-b.z;const d=Math.hypot(x1,y1,z1)*Math.hypot(x2,y2,z2)||1;return Math.acos(Math.max(-1,Math.min(1,(x1*x2+y1*y2+z1*z2)/d)))*D};
+const fromVert = (a,b) => Math.atan2(Math.abs(b.x-a.x),Math.abs(b.y-a.y))*D;   // segment a->b vs vertical, 0 = vertical
 const L = {sh:11,el:13,wr:15,hip:23,kn:25,an:27,heel:29,toe:31}, R = {sh:12,el:14,wr:16,hip:24,kn:26,an:28,heel:30,toe:32};
 
-// hips above/below the shoulder–ankle line (y grows downward)
-function hipLine(p,s){
-  const sh=p[s.sh],hip=p[s.hip],an=p[s.an];
-  const a = ang(sh,hip,an);
+// ---------- frame context ----------
+// p: image landmarks in px {x,y,v}; w: world landmarks in metres {x,y,z} (or null)
+function ctxOf(p,w){
+  return {
+    p, w,
+    joint(a,b,c){ return w ? ang3(w[a],w[b],w[c]) : ang2(p[a],p[b],p[c]); },  // interior joint angle, 3D when we have it
+    vis(ids,t){ return ids.every(i=>p[i].v>t); },
+  };
+}
+// hips above/below the shoulder–ankle line (image y grows downward)
+function hipLine(c,s){
+  const sh=c.p[s.sh],hip=c.p[s.hip],an=c.p[s.an];
   const t = Math.abs(an.x-sh.x)<1 ? 0.5 : (hip.x-sh.x)/(an.x-sh.x);
-  const yLine = sh.y + (an.y-sh.y)*t;
-  return {a, sag: hip.y > yLine};
+  return {a:c.joint(s.sh,s.hip,s.an), sag: hip.y > sh.y+(an.y-sh.y)*t};
 }
-function kneePastToe(p,s,limit){
-  const kn=p[s.kn],toe=p[s.toe],heel=p[s.heel],an=p[s.an];
-  const dir = Math.sign(toe.x-heel.x)||1;
-  return (kn.x-toe.x)*dir > limit*dist(kn,an);
-}
+// camera alignment from LearnOpenCV: angle at the nose between the shoulders; small = side-on, large = facing camera
+const offsetAngle = p => ang2(p[11],p[0],p[12]);
 
 // ---------- exercises ----------
-// metric falls during the working phase; a rep = top (>up) -> bottom (<down) -> top
+// Each exercise maps the pose to a depth value d (bigger = deeper in the rep).
+// A rep: d < top  ->  d > start  ->  (ideally) d >= deep  ->  back below top.
+// Issues: {m, j:[joint keys], side?, soft?}. Soft issues are coaching tips and don't fail the rep.
+const LV = {
+  beginner:{sqPass:70, sqHip:[10,50], sqShin:45, lunTorso:25, plank:162, push:158, curlArm:40, curlSwing:15, curlPeak:60},
+  pro:     {sqPass:80, sqHip:[15,50], sqShin:32, lunTorso:18, plank:168, push:164, curlArm:30, curlSwing:10, curlPeak:50},
+};
 const EX = {
-  squat:{name:'Squat', blurb:'Depth, chest, knees', tip:'Stand side-on to the camera, 2–3 m away, phone at hip height. Whole body in view.',
-    need:['sh','hip','kn','an','toe','heel'], up:160, down:105, partial:'Go deeper, aim for thighs parallel',
-    metric:(p,s)=>ang(p[s.hip],p[s.kn],p[s.an]), joint:'kn',
-    check(p,s,moving){const out=[]; if(!moving) return out;
-      if(fromVert(p[s.hip],p[s.sh])>50) out.push({m:'Chest up, you\'re folding forward',j:['sh','hip']});
-      if(kneePastToe(p,s,0.4)) out.push({m:'Sit back into your hips',j:['kn','toe']});
-      return out}},
-  lunge:{name:'Lunge', blurb:'Front knee, torso, back knee', tip:'Side-on to the camera with room to step. Phone at hip height, whole body in view.',
-    need:['sh','hip','kn','an','toe','heel'], both:true, up:155, down:105, partial:'Lower down, front knee to about 90°',
-    metric(p){return Math.min(ang(p[23],p[25],p[27]),ang(p[24],p[26],p[28]))}, joint:'kn',
-    check(p,s,moving){const out=[]; if(!moving) return out;
-      const lk=ang(p[23],p[25],p[27]), rk=ang(p[24],p[26],p[28]);
-      const front = lk<rk?L:R, back = lk<rk?R:L, backK = Math.max(lk,rk);
-      if(fromVert(p[s.hip],p[s.sh])>25) out.push({m:'Keep your torso upright',j:['sh','hip']});
-      if(kneePastToe(p,front,0.35)) out.push({m:'Front knee is drifting past your toes',j:['kn','toe'],side:front});
-      if(Math.min(lk,rk)<115 && backK>135) out.push({m:'Drop your back knee toward the floor',j:['kn'],side:back});
-      return out}},
-  pushup:{name:'Push-up', blurb:'Depth and body line', tip:'Put the phone on the floor side-on to you, about 2 m away, so head to feet are in view.',
-    need:['sh','el','wr','hip','an'], up:150, down:95, partial:'Go lower, chest toward the floor',
-    metric:(p,s)=>ang(p[s.sh],p[s.el],p[s.wr]), joint:'el', horizontal:true,
-    check(p,s){const out=[]; const h=hipLine(p,s);
-      if(h.a<160) out.push(h.sag?{m:'Hips sagging, brace your core',j:['hip']}:{m:'Hips too high, flatten out',j:['hip']});
-      return out}},
-  plank:{name:'Plank', blurb:'Straight-line hold', tip:'Phone on the floor side-on to you, about 2 m away. The timer only runs while your form is good.',
-    need:['sh','el','hip','an'], hold:true, horizontal:true, joint:'hip',
-    check(p,s){const out=[]; const h=hipLine(p,s);
-      if(h.a<162) out.push(h.sag?{m:'Lift your hips, squeeze your glutes',j:['hip']}:{m:'Lower your hips into a straight line',j:['hip']});
-      if(Math.abs(p[s.el].x-p[s.sh].x)>0.55*dist(p[s.sh],p[s.el])) out.push({m:'Stack elbows under shoulders',j:['el','sh']});
-      return out}},
-  curl:{name:'Bicep curl', blurb:'Elbow pinned, no swing', tip:'Stand side-on with the working arm nearest the camera. Upper body and hips in view is enough.',
-    need:['sh','el','wr','hip'], up:145, down:60, partial:'Curl all the way up',
-    metric:(p,s)=>ang(p[s.sh],p[s.el],p[s.wr]), joint:'el',
-    check(p,s,moving){const out=[];
-      if(fromVert(p[s.sh],p[s.el])>28) out.push({m:'Pin your elbow to your side',j:['sh','el']});
-      if(fromVert(p[s.hip],p[s.sh])>14) out.push({m:'Stand tall, don\'t swing',j:['sh','hip']});
-      return out}}
+  squat:{name:'Squat', blurb:'Side view · depth, back, knees', view:'side',
+    tip:'Stand side-on to the camera, 2–3 m away, phone at hip height. Head to feet in view.',
+    need:['sh','hip','kn','an'], top:32, start:35, deep:T=>T.sqPass, partial:'Lower your hips, go deeper', notTop:'Stand all the way up',
+    // LearnOpenCV: thigh angle from vertical drives the rep state
+    depth:(c,s)=>fromVert(c.p[s.hip],c.p[s.kn]), label:d=>`Thigh ${Math.round(d)}°`, focus:'kn',
+    check(c,s,ph,T){ const o=[], p=c.p; if(ph==='top') return o;
+      const trunk=fromVert(p[s.hip],p[s.sh]), shin=fromVert(p[s.kn],p[s.an]), thigh=fromVert(p[s.hip],p[s.kn]);
+      if(trunk>T.sqHip[1]) o.push({m:'Chest up, you\'re folding forward',j:['sh','hip']});
+      else if(trunk<T.sqHip[0] && ph==='moving') o.push({m:'Lean forward a little, hips back',j:['sh','hip'],soft:true});
+      if(shin>T.sqShin) o.push({m:'Knees going too far over toes',j:['kn','an']});
+      if(thigh>95) o.push({m:'Too deep, stop at parallel',j:['hip','kn']});
+      return o }},
+  squatFront:{name:'Squat front', blurb:'Front view · stance, knee cave', view:'front',
+    tip:'Face the camera, 2–3 m away, phone at hip height. Feet and shoulders in view.',
+    need:['sh','hip','kn','an','toe'], both:true, top:25, start:35, deep:()=>70, partial:'Go deeper', notTop:'Stand all the way up',
+    depth:c=>180-(c.joint(23,25,27)+c.joint(24,26,28))/2, label:d=>`Knees ${Math.round(180-d)}°`, focus:null,
+    // NgoQuocBao1010/Exercise-Correction: foot/shoulder and knee/foot width ratios
+    check(c,s,ph){ const o=[], p=c.p;
+      const shW=Math.abs(p[11].x-p[12].x)||1, ftW=Math.abs(p[31].x-p[32].x)||1, knW=Math.abs(p[25].x-p[26].x);
+      const fs=ftW/shW, kf=knW/ftW;
+      if(ph==='top'){ if(fs<1.2) o.push({m:'Widen your stance a little',j:['toe']}); else if(fs>2.8) o.push({m:'Stance too wide, bring feet in',j:['toe']}); }
+      else { const lim = ph==='bottom'?0.7:0.7; if(kf<lim) o.push({m:'Push your knees out',j:['kn']}); }
+      return o.map(x=>({...x,both:true})) }},
+  lunge:{name:'Lunge', blurb:'Front and back knee, torso', view:'side',
+    tip:'Side-on to the camera with room to step. Phone at hip height, whole body in view.',
+    need:['sh','hip','kn','an'], both:true, top:25, start:40, deep:()=>70, partial:'Lower down, front knee to about 90°', notTop:'Stand all the way up',
+    depth:c=>180-Math.min(c.joint(23,25,27),c.joint(24,26,28)), label:d=>`Front knee ${Math.round(180-d)}°`, focus:null,
+    // Exercise-Correction: both knees should sit in 60–125° at the bottom
+    check(c,s,ph,T){ const o=[], p=c.p; if(ph==='top') return o;
+      const lk=c.joint(23,25,27), rk=c.joint(24,26,28);
+      const front=lk<rk?L:R, back=lk<rk?R:L, fk=Math.min(lk,rk), bk=Math.max(lk,rk);
+      if(fromVert(p[s.hip],p[s.sh])>T.lunTorso) o.push({m:'Keep your torso upright',j:['sh','hip']});
+      if(fromVert(p[front.kn],p[front.an])>35) o.push({m:'Front knee is drifting past your toes',j:['kn','an'],side:front});
+      if(ph==='bottom'){ if(bk>125) o.push({m:'Drop your back knee toward the floor',j:['kn'],side:back});
+                         if(fk<60) o.push({m:'Front knee too bent, step out further',j:['kn'],side:front}); }
+      return o }},
+  pushup:{name:'Push-up', blurb:'Depth and body line', view:'side', horizontal:true,
+    tip:'Put the phone on the floor side-on to you, about 2 m away, so head to feet are in view.',
+    need:['sh','el','wr','hip','an'], top:28, start:40, deep:()=>90, partial:'Go lower, chest toward the floor', notTop:'Lock out at the top',
+    depth:(c,s)=>180-c.joint(s.sh,s.el,s.wr), label:d=>`Elbow ${Math.round(180-d)}°`, focus:'el', upCue:'Now push up',
+    check(c,s,ph,T){ const o=[]; const h=hipLine(c,s);
+      if(h.a<T.push) o.push(h.sag?{m:'Hips sagging, brace your core',j:['hip']}:{m:'Hips too high, flatten out',j:['hip']});
+      return o }},
+  plank:{name:'Plank', blurb:'Straight-line hold', view:'side', horizontal:true, hold:true,
+    tip:'Phone on the floor side-on to you, about 2 m away. The timer only runs while your form is good.',
+    need:['sh','el','hip','an'],
+    check(c,s,ph,T){ const o=[], p=c.p; const h=hipLine(c,s);
+      if(h.a<T.plank) o.push(h.sag?{m:'Lift your hips, squeeze your glutes',j:['hip']}:{m:'Lower your hips into a straight line',j:['hip']});
+      const ua=Math.hypot(p[s.sh].x-p[s.el].x,p[s.sh].y-p[s.el].y);
+      if(Math.abs(p[s.el].x-p[s.sh].x)>0.5*ua) o.push({m:'Stack elbows under shoulders',j:['el','sh']});
+      return o }},
+  curl:{name:'Bicep curl', blurb:'Elbow pinned, full range', view:'any',
+    tip:'Stand side-on with the working arm nearest the camera. Shoulders to hips in view.',
+    need:['sh','el','wr','hip'], vis:0.6, top:45, start:60, deep:T=>180-T.curlPeak, partial:'Squeeze all the way up', notTop:'Lower all the way down',
+    depth:(c,s)=>180-c.joint(s.sh,s.el,s.wr), label:d=>`Elbow ${Math.round(180-d)}°`, focus:'el', upCue:'Now lower slowly',
+    // Exercise-Correction: upper arm vs vertical ("loose upper arm"), peak contraction
+    check(c,s,ph,T){ const o=[], p=c.p;
+      if(fromVert(p[s.sh],p[s.el])>T.curlArm) o.push({m:'Pin your elbow to your side',j:['sh','el']});
+      if(fromVert(p[s.hip],p[s.sh])>T.curlSwing) o.push({m:'Stand tall, don\'t swing',j:['sh','hip']});
+      return o }},
 };
 
 // ---------- setup UI ----------
 let exKey = store.get('ex','squat'); if(!EX[exKey]) exKey='squat';
 $('voice').checked = store.get('voice','1')==='1';
 $('cam').value = store.get('cam','user');
-$('model').value = store.get('model','lite');
+$('model').value = store.get('model2','full');
+$('level').value = store.get('level','beginner');
 function renderEx(){
   $('ex').innerHTML = Object.entries(EX).map(([k,e])=>`<button data-k="${k}" aria-pressed="${k===exKey}"><span>${e.name}</span><small>${e.blurb}</small></button>`).join('');
   $('tip').innerHTML = `<b>Camera setup</b>${EX[exKey].tip}`;
 }
 $('ex').addEventListener('click',e=>{const b=e.target.closest('button'); if(!b) return; exKey=b.dataset.k; store.set('ex',exKey); renderEx()});
-['voice','cam','model'].forEach(id=>$(id).addEventListener('change',e=>store.set(id,e.target.type==='checkbox'?(e.target.checked?'1':'0'):e.target.value)));
+[['voice','voice'],['cam','cam'],['model','model2'],['level','level']].forEach(([id,k])=>$(id).addEventListener('change',e=>store.set(k,e.target.type==='checkbox'?(e.target.checked?'1':'0'):e.target.value)));
 renderEx();
 
 // ---------- voice ----------
-let voiceOn = true, lastSaid='', lastSaidAt=0;
-function say(text,{force=false,gap=3500}={}){
+let voiceOn = true, lastSaid='', lastSaidAt=-1e9;
+function say(text,{force=false,gap=3000}={}){
   if(!voiceOn || !('speechSynthesis' in window)) return;
   const now=performance.now();
-  if(!force && text===lastSaid && now-lastSaidAt<gap*2) return;
-  if(!force && now-lastSaidAt<gap) return;
+  if(!force && (now-lastSaidAt<gap || (text===lastSaid && now-lastSaidAt<gap*2))) return;
   lastSaid=text; lastSaidAt=now;
-  speechSynthesis.cancel();
-  const u=new SpeechSynthesisUtterance(text); u.rate=1.08; speechSynthesis.speak(u);
+  try{ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.rate=1.08; speechSynthesis.speak(u); }catch{}
 }
 
 // ---------- model ----------
-let pose=null, poseKind='';
-async function loadModel(kind){
-  if(pose && poseKind===kind) return;
+let pose=null, poseKey='', fileset=null;
+async function loadModel(kind,delegate){
+  const key=kind+delegate; if(pose && poseKey===key) return;
   $('status').textContent='Loading pose model…';
-  const fs = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  fileset ||= await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
   const url = `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${kind}/float16/1/pose_landmarker_${kind}.task`;
-  const opts = d => ({baseOptions:{modelAssetPath:url,delegate:d},runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:0.5,minTrackingConfidence:0.5});
-  try{ pose = await PoseLandmarker.createFromOptions(fs,opts('GPU')); }
-  catch{ pose = await PoseLandmarker.createFromOptions(fs,opts('CPU')); }
-  poseKind=kind;
+  const opts = d => ({baseOptions:{modelAssetPath:url,delegate:d},runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:0.5,minPosePresenceConfidence:0.5,minTrackingConfidence:0.5});
+  try{ pose?.close(); }catch{}
+  if(delegate==='GPU'){ try{ pose=await PoseLandmarker.createFromOptions(fileset,opts('GPU')); poseKey=key; return; }catch{ delegate='CPU'; } }
+  pose=await PoseLandmarker.createFromOptions(fileset,opts('CPU')); poseKey=kind+'CPU';
 }
 
 // ---------- camera ----------
-const vid=$('vid'), cv=$('cv'), ctx=cv.getContext('2d');
+const vid=$('vid'), cv=$('cv'), g=cv.getContext('2d');
 let stream=null, facing='user', wake=null;
 async function startCam(){
   if(stream) stream.getTracks().forEach(t=>t.stop());
-  stream = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}}});
+  stream = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});
   vid.srcObject=stream; await vid.play();
 }
-function sizeCanvas(){const r=Math.min(devicePixelRatio||1,2); cv.width=innerWidth*r; cv.height=innerHeight*r;}
+function sizeCanvas(){const r=Math.min(devicePixelRatio||1,2); cv.width=Math.round(innerWidth*r); cv.height=Math.round(innerHeight*r);}
 addEventListener('resize',sizeCanvas);
 
-// ---------- session state ----------
-let S, smooth=null, running=false, lastT=-1, raf=0;
+// ---------- session ----------
+const HOLD=0.3;             // an issue must persist this long (s) before we show or count it
+let S, sm2=null, sm3=null, running=false, lastT=-1, raf=0, side=L, T=LV.beginner;
 function resetSession(){
-  S={phase:'top',min:999,issues:{},repIss:{},reps:[],cue:'',cueKind:'info',cueUntil:0,holdGood:0,holdTotal:0,lastFrame:0,armed:false};
-  smooth=null;
+  S={phase:'top',armed:false,maxD:0,retMin:999,repIss:new Set(),persist:{},issues:{},reps:[],cueKind:'info',cueUntil:0,holdGood:0,holdTotal:0,lastFrame:0,still:0,lastD:0};
+  sm2=sm3=null; side=L;
 }
-const sideOf = p => {
-  const v = ids => ids.reduce((a,i)=>a+(p[i]?.v||0),0);
-  return v(Object.values(L)) >= v(Object.values(R)) ? L : R;
-};
-function setCue(text,kind,ms=1200){
+function pickSide(p,e){
+  const keys=e.need, sc=s=>keys.reduce((a,k)=>a+p[s[k]].v,0);
+  const l=sc(L), r=sc(R);
+  if(side===L && r>l+0.4) side=R; else if(side===R && l>r+0.4) side=L;   // hysteresis so it doesn't flicker
+  return side;
+}
+function setCue(text,kind,ms=1000,force=false){
   const now=performance.now();
-  if(kind!=='ok' && S.cueKind==='ok' && now<S.cueUntil) return; // let "Good rep" show
-  S.cue=text; S.cueKind=kind; S.cueUntil=now+ms;
-  const el=$('cue'); el.textContent=text; el.className=kind;
+  if(!force && kind!=='ok' && S.cueKind==='ok' && now<S.cueUntil) return;
+  S.cueKind=kind; S.cueUntil=now+ms;
+  const el=$('cue'); if(el.textContent!==text) el.textContent=text; el.className=kind;
+}
+function showCount(){
+  const n=S.reps.length, good=S.reps.filter(r=>r.good).length;
+  $('reps').textContent=n; $('good').textContent=`${good} good`;
+}
+function finishRep(issue){
+  const hard=[...S.repIss]; if(issue) hard.unshift(issue);
+  const good=hard.length===0;
+  S.reps.push({good,issue:hard[0]||''});
+  hard.forEach(m=>S.issues[m]=(S.issues[m]||0)+1);
+  S.repIss=new Set(); showCount();
+  if(good){ setCue(`Good rep · ${S.reps.length}`,'ok',1100,true); say(String(S.reps.length),{force:true}); }
+  else { setCue(hard[0],'bad',1800,true); say(hard[0],{force:true}); }
+}
+// debounce issues over time, return the ones that are "on"
+function persistIssues(list,dt){
+  const seen=new Set(list.map(x=>x.m));
+  for(const k in S.persist) if(!seen.has(k)) delete S.persist[k];
+  list.forEach(x=>S.persist[x.m]=(S.persist[x.m]||0)+dt);
+  return list.filter(x=>S.persist[x.m]>=HOLD);
 }
 
-function finishRep(e,partial){
-  const counts=S.repIss; let worst='',n=0;
-  for(const k in counts) if(counts[k]>n){n=counts[k];worst=k}
-  if(partial){worst=e.partial;n=99}
-  const good = n<5;
-  S.reps.push({good,issue:good?'':worst});
-  if(!good) S.issues[worst]=(S.issues[worst]||0)+1;
-  S.repIss={};
-  const goodN=S.reps.filter(r=>r.good).length;
-  $('reps').textContent=S.reps.length;
-  $('good').textContent=`${goodN} good`;
-  if(good){setCue(`Good rep · ${S.reps.length}`,'ok',1100); say(String(S.reps.length),{force:true});}
-  else {setCue(worst,'bad',1800); say(worst,{force:true});}
-}
-
-function analyse(p,dt){
-  const e=EX[exKey], s=sideOf(p);
+function analyse(c,dt){
+  const e=EX[exKey], p=c.p, bad=new Set();
+  const s=pickSide(p,e);
   const ids = e.both ? [...e.need.map(k=>L[k]),...e.need.map(k=>R[k])] : e.need.map(k=>s[k]);
-  const visible = ids.every(i=>p[i].v>(e.both?0.3:0.5));
-  const bad=new Set();
-  if(!visible){ $('sub').textContent='Whole body not in view'; setCue('Step back so your full body is in frame','info'); return {s,bad,focus:null}; }
-  if(e.horizontal && fromVert(p[s.sh],p[s.an])<50){ $('sub').textContent='Waiting'; setCue(e.hold?'Get into your plank':'Get into push-up position','info'); return {s,bad,focus:null}; }
+  if(!c.vis(ids, e.vis ?? (e.both?0.35:0.5))){ $('sub').textContent='Not fully in view'; setCue(e.need.includes('an')?'Step back so your whole body is in frame':'Step back so your arm and hips are in frame','info'); return {bad}; }
+  // camera alignment (LearnOpenCV offset angle)
+  if(p[0].v>0.5 && e.view!=='any' && !e.horizontal){
+    const off=offsetAngle(p);
+    if(e.view==='side' && off>35){ $('sub').textContent=`Offset ${Math.round(off)}°`; setCue('Turn side-on to the camera','info'); return {bad}; }
+    if(e.view==='front' && off<35){ $('sub').textContent=`Offset ${Math.round(off)}°`; setCue('Face the camera','info'); return {bad}; }
+  }
+  if(e.horizontal && fromVert(p[s.sh],p[s.an])<50){ $('sub').textContent='Waiting'; setCue(e.hold?'Get into your plank':'Get into push-up position','info'); return {bad}; }
+  const mark = x => x.j.forEach(j=>{ if(x.both){bad.add(L[j]);bad.add(R[j]);} else bad.add((x.side||s)[j]); });
 
   if(e.hold){
-    const iss=e.check(p,s,true);
-    S.holdTotal+=dt;
-    iss.forEach(x=>x.j.forEach(j=>bad.add((x.side||s)[j])));
-    if(iss.length){ setCue(iss[0].m,'bad',800); say(iss[0].m); S.issues[iss[0].m]=(S.issues[iss[0].m]||0)+dt; }
+    const on=persistIssues(e.check(c,s,'hold',T),dt);
+    S.holdTotal+=dt; on.forEach(mark);
+    if(on.length){ setCue(on[0].m,'bad',700); say(on[0].m); S.issues[on[0].m]=(S.issues[on[0].m]||0)+dt; }
     else { S.holdGood+=dt; setCue('Solid, hold it','ok',400); }
-    $('reps').textContent=fmt(S.holdGood); $('good').textContent=`of ${fmt(S.holdTotal)}`;
-    $('sub').textContent='Good-form time';
-    return {s,bad,focus:null};
+    $('reps').textContent=fmt(S.holdGood); $('good').textContent=`of ${fmt(S.holdTotal)}`; $('sub').textContent='Good-form time';
+    return {bad};
   }
 
-  const m=e.metric(p,s);
-  // rep state machine
-  if(S.phase==='top'){ if(m>e.up) S.armed=true; if(S.armed && m<e.up-20){S.phase='moving';S.min=m;S.repIss={};} }
-  else { S.min=Math.min(S.min,m); if(m<e.down) S.phase='bottom';
-    if(m>e.up){ finishRep(e,S.phase==='moving'); S.phase='top'; } }
-  const moving=S.phase!=='top';
-  const iss=e.check(p,s,moving);
-  iss.forEach(x=>x.j.forEach(j=>bad.add((x.side||s)[j])));
-  if(moving) iss.forEach(x=>S.repIss[x.m]=(S.repIss[x.m]||0)+1);
-  if(iss.length){ setCue(iss[0].m,'bad',900); if(moving) say(iss[0].m); }
-  else if(performance.now()>S.cueUntil){ setCue(!S.armed?'Start from the top position':moving?(S.phase==='bottom'?'Now drive up':'Keep going'):'Ready','info',300); }
-  $('sub').textContent = `${e.joint==='kn'?'Knee':'Elbow'} ${Math.round(m)}°`;
-  return {s,bad,focus:e.both?null:s[e.joint],m};
+  // ---- rep state machine ----
+  const d=e.depth(c,s), deep=e.deep(T);
+  S.still = Math.abs(d-S.lastD)<1.5 ? S.still+dt : 0; S.lastD=d;
+  if(S.phase==='top'){
+    if(d<e.top) S.armed=true;
+    if(S.armed && d>e.start){ S.phase='moving'; S.maxD=d; S.retMin=999; S.repIss=new Set(); }
+  } else {
+    if(d>S.maxD) S.maxD=d;
+    if(d>=deep) S.phase='bottom';
+    if(S.phase==='bottom' && d<deep-15) S.retMin=Math.min(S.retMin,d);
+    if(d<e.top){ finishRep(S.phase==='bottom'?null:e.partial); S.phase='top'; }
+    else if(S.phase==='bottom' && S.retMin<999 && S.retMin>e.top && d>S.retMin+25){ finishRep(e.notTop); S.phase='moving'; S.maxD=d; S.retMin=999; }  // started next rep without finishing this one
+    else if(S.still>12){ S.phase='top'; S.armed=false; S.repIss=new Set(); }   // stuck mid-rep: reset quietly
+  }
+  const on=persistIssues(e.check(c,s,S.phase,T),dt);
+  on.forEach(mark);
+  if(S.phase!=='top') on.filter(x=>!x.soft).forEach(x=>S.repIss.add(x.m));
+  if(on.length){ const x=on.find(i=>!i.soft)||on[0]; setCue(x.m,x.soft?'soft':'bad',900); if(S.phase!=='top'||exKey==='squatFront') say(x.m); }
+  else if(performance.now()>S.cueUntil){ setCue(!S.armed?e.notTop.replace('Lower all the way down','Start with your arm straight'):S.phase==='bottom'?(e.upCue||'Now drive up'):S.phase==='moving'?'Keep going':'Ready','info',300); }
+  $('sub').textContent=e.label(d);
+  return {bad,focus:e.focus?s[e.focus]:null,label:e.focus?e.label(d).replace(/^\D+/,''):null};
 }
 const fmt = sec => {sec=Math.floor(sec); return `${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`};
 
 // ---------- drawing ----------
 const BONES=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[29,31],[27,31],[28,30],[30,32],[28,32]];
 function draw(p,res){
-  const W=cv.width,H=cv.height,vw=vid.videoWidth,vh=vid.videoHeight;
-  const k=Math.max(W/vw,H/vh), dw=vw*k, dh=vh*k, ox=(W-dw)/2, oy=(H-dh)/2;
-  const mirror=facing==='user';
-  ctx.save();
-  if(mirror){ctx.translate(W,0);ctx.scale(-1,1);}
-  ctx.drawImage(vid,ox,oy,dw,dh);
+  const W=cv.width,H=cv.height,vw=vid.videoWidth,vh=vid.videoHeight; if(!vw) return;
+  const k=Math.max(W/vw,H/vh), ox=(W-vw*k)/2, oy=(H-vh*k)/2, mirror=facing==='user';
+  g.save();
+  if(mirror){g.translate(W,0);g.scale(-1,1);}
+  g.drawImage(vid,ox,oy,vw*k,vh*k);
   if(p){
     const X=q=>ox+q.x*k, Y=q=>oy+q.y*k, lw=Math.max(3,W/180);
-    ctx.lineCap='round';
-    for(const [a,b] of BONES){ if(p[a].v<0.4||p[b].v<0.4) continue;
+    g.lineCap='round';
+    for(const [a,b] of BONES){ if(p[a].v<0.35||p[b].v<0.35) continue;
       const hot=res.bad.has(a)&&res.bad.has(b);
-      ctx.strokeStyle=hot?'#ff4d4d':'rgba(255,255,255,.75)'; ctx.lineWidth=hot?lw*1.6:lw;
-      ctx.beginPath(); ctx.moveTo(X(p[a]),Y(p[a])); ctx.lineTo(X(p[b]),Y(p[b])); ctx.stroke(); }
-    for(let i=11;i<33;i++){ if(p[i].v<0.4) continue;
-      ctx.fillStyle=res.bad.has(i)?'#ff4d4d':'#ff5a1f';
-      ctx.beginPath(); ctx.arc(X(p[i]),Y(p[i]),res.bad.has(i)?lw*2.2:lw*1.3,0,7); ctx.fill(); }
-    if(res.focus!=null && res.m!=null){
-      const q=p[res.focus]; ctx.save(); ctx.translate(X(q),Y(q)); if(mirror) ctx.scale(-1,1);
-      ctx.font=`700 ${Math.round(W/16)}px "Barlow Condensed",sans-serif`; ctx.fillStyle='#fff'; ctx.strokeStyle='rgba(0,0,0,.7)'; ctx.lineWidth=lw;
-      const t=Math.round(res.m)+'°'; ctx.strokeText(t,lw*4,-lw*3); ctx.fillText(t,lw*4,-lw*3); ctx.restore();
+      g.strokeStyle=hot?'#ff4d4d':'rgba(255,255,255,.8)'; g.lineWidth=hot?lw*1.7:lw;
+      g.beginPath(); g.moveTo(X(p[a]),Y(p[a])); g.lineTo(X(p[b]),Y(p[b])); g.stroke(); }
+    for(let i=11;i<33;i++){ if(p[i].v<0.35) continue;
+      const hot=res.bad.has(i); g.fillStyle=hot?'#ff4d4d':'#ff5a1f';
+      g.beginPath(); g.arc(X(p[i]),Y(p[i]),hot?lw*2.2:lw*1.3,0,7); g.fill(); }
+    if(res.focus!=null && res.label){
+      const q=p[res.focus]; g.save(); g.translate(X(q),Y(q)); if(mirror) g.scale(-1,1);
+      g.font=`700 ${Math.round(Math.min(W,H)/12)}px "Barlow Condensed",sans-serif`; g.fillStyle='#fff'; g.strokeStyle='rgba(0,0,0,.7)'; g.lineWidth=lw;
+      g.strokeText(res.label,lw*4,-lw*3); g.fillText(res.label,lw*4,-lw*3); g.restore();
     }
   }
-  ctx.restore();
+  g.restore();
 }
 
 // ---------- loop ----------
+let failCount=0;
 function loop(){
   if(!running) return;
   raf=requestAnimationFrame(loop);
-  if(vid.readyState<2) return;
-  const now=performance.now();
+  if(vid.readyState<2 || !pose) return;
   if(vid.currentTime===lastT) return; lastT=vid.currentTime;
-  const r=pose.detectForVideo(vid,now);
+  const now=performance.now();
+  let r;
+  try{ r=pose.detectForVideo(vid,now); failCount=0; }
+  catch(err){ if(++failCount===3){ const k=$('model').value; pose=null; loadModel(k,'CPU').catch(()=>setCue('Pose model failed to run on this phone','info')); } return; }
   const dt = S.lastFrame ? Math.min((now-S.lastFrame)/1000,0.25) : 0; S.lastFrame=now;
-  let p=null,res={bad:new Set(),focus:null};
+  let p=null,res={bad:new Set()};
   const lm=r.landmarks&&r.landmarks[0];
   if(lm){
-    const vw=vid.videoWidth,vh=vid.videoHeight;
+    const vw=vid.videoWidth,vh=vid.videoHeight, a=0.55;
     const raw=lm.map(q=>({x:q.x*vw,y:q.y*vh,v:q.visibility??1}));
-    smooth = smooth ? smooth.map((o,i)=>({x:o.x+0.5*(raw[i].x-o.x),y:o.y+0.5*(raw[i].y-o.y),v:raw[i].v})) : raw;
-    p=smooth; res=analyse(p,dt);
+    sm2 = sm2 ? sm2.map((o,i)=>({x:o.x+a*(raw[i].x-o.x),y:o.y+a*(raw[i].y-o.y),v:raw[i].v})) : raw;
+    const wl=r.worldLandmarks&&r.worldLandmarks[0];
+    if(wl){ const rw=wl.map(q=>({x:q.x,y:q.y,z:q.z})); sm3 = sm3 ? sm3.map((o,i)=>({x:o.x+a*(rw[i].x-o.x),y:o.y+a*(rw[i].y-o.y),z:o.z+a*(rw[i].z-o.z)})) : rw; } else sm3=null;
+    p=sm2; res=analyse(ctxOf(sm2,sm3),dt);
   } else { setCue('No one in view','info',300); $('sub').textContent='Looking for you'; }
   draw(p,res);
 }
@@ -354,50 +414,51 @@ function loop(){
 async function start(){
   const btn=$('go'); btn.disabled=true;
   voiceOn=$('voice').checked; $('mute').textContent=voiceOn?'Voice on':'Voice off';
-  if(voiceOn && 'speechSynthesis' in window){ const u=new SpeechSynthesisUtterance(''); speechSynthesis.speak(u); }
-  facing=$('cam').value;
+  if(voiceOn && 'speechSynthesis' in window){ try{ speechSynthesis.speak(new SpeechSynthesisUtterance('')); }catch{} }
+  facing=$('cam').value; T=LV[$('level').value]||LV.beginner;
   try{
-    if(!navigator.mediaDevices?.getUserMedia) throw new Error('This browser can\'t open the camera here. Open the page over https in Chrome or Safari.');
-    await loadModel($('model').value);
+    if(!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error('This browser can\'t open the camera here. Open the page over https in Chrome or Safari.');
+    await loadModel($('model').value,'GPU');
     $('status').textContent='Opening camera…';
     await startCam();
   }catch(err){
-    $('status').textContent = err.name==='NotAllowedError' ? 'Camera permission was denied. Allow camera access for this site and try again.' : (err.message||String(err));
+    $('status').textContent = err.name==='NotAllowedError' ? 'Camera permission was denied. Allow camera access for this site in your browser settings and try again.'
+      : err.name==='NotReadableError' ? 'The camera is busy in another app. Close it and try again.' : (err.message||String(err));
     btn.disabled=false; return;
   }
   $('status').textContent=''; btn.disabled=false;
   resetSession();
-  $('exName').textContent=EX[exKey].name; $('reps').textContent=EX[exKey].hold?'0:00':'0'; $('good').textContent='';
+  const e=EX[exKey];
+  $('exName').textContent=e.name; $('reps').textContent=e.hold?'0:00':'0'; $('good').textContent='';
   $('setup').hidden=true; $('sum').hidden=true; $('live').hidden=false;
   sizeCanvas(); running=true; lastT=-1; loop();
   try{ wake = await navigator.wakeLock?.request('screen'); }catch{}
-  say(`${EX[exKey].name}. Get into position.`,{force:true});
+  say(`${e.name}. Get into position.`,{force:true});
 }
 
 function stop(){
   running=false; cancelAnimationFrame(raf);
   if(stream) stream.getTracks().forEach(t=>t.stop()); stream=null;
   try{wake?.release()}catch{} wake=null;
-  if('speechSynthesis' in window) speechSynthesis.cancel();
+  try{ speechSynthesis.cancel(); }catch{}
   showSummary();
 }
 
 function showSummary(){
   const e=EX[exKey];
-  $('live').hidden=true; $('sum').hidden=false;
+  $('live').hidden=true; $('sum').hidden=false; scrollTo(0,0);
   $('sumTitle').textContent=`${e.name} done`;
-  let big, entries=Object.entries(S.issues).sort((a,b)=>b[1]-a[1]).slice(0,4);
+  const entries=Object.entries(S.issues).sort((a,b)=>b[1]-a[1]).slice(0,4), max=Math.max(1,...entries.map(x=>x[1]));
+  let big;
   if(e.hold){
     const pct=S.holdTotal?Math.round(100*S.holdGood/S.holdTotal):0;
     big=[[fmt(S.holdGood),'good-form hold','g'],[pct+'%','of time in position','']];
-    const max=Math.max(1,...entries.map(x=>x[1]));
     $('issues').innerHTML = entries.length ? entries.map(([m,v])=>`<div class="iss"><span>${m}</span><b>${fmt(v)}</b><i style="--w:${100*v/max}%"></i></div>`).join('') : '<p>No form breaks. Clean hold.</p>';
     $('repLog').innerHTML='';
   } else {
-    const n=S.reps.length, g=S.reps.filter(r=>r.good).length;
-    big=[[g,'good reps','g'],[n,'total reps','']];
-    const max=Math.max(1,...entries.map(x=>x[1]));
-    $('issues').innerHTML = entries.length ? '<p style="margin:0 0 10px;color:var(--mute)">What to work on</p>'+entries.map(([m,v])=>`<div class="iss"><span>${m}</span><b>${v}×</b><i style="--w:${100*v/max}%"></i></div>`).join('') : (n?'<p>Every rep was clean.</p>':'<p>No reps counted. Check the camera setup tip and make sure your whole body is in frame.</p>');
+    const n=S.reps.length, gd=S.reps.filter(r=>r.good).length;
+    big=[[gd,'good reps','g'],[n,'total reps','']];
+    $('issues').innerHTML = entries.length ? '<p style="margin:0 0 10px;color:var(--mute)">What to work on</p>'+entries.map(([m,v])=>`<div class="iss"><span>${m}</span><b>${v}×</b><i style="--w:${100*v/max}%"></i></div>`).join('') : (n?'<p>Every rep was clean.</p>':'<p>No reps counted. Check the camera setup tip and make sure the right body parts are in frame.</p>');
     $('repLog').innerHTML = S.reps.map((r,i)=>`<span class="${r.good?'':'x'}" title="${r.issue}">${i+1}</span>`).join('');
   }
   $('big').innerHTML = big.map(([v,l,c])=>`<div><b class="${c}">${v}</b><span>${l}</span></div>`).join('');
@@ -407,8 +468,8 @@ $('go').addEventListener('click',start);
 $('stop').addEventListener('click',stop);
 $('again').addEventListener('click',()=>{$('sum').hidden=true;$('setup').hidden=false;start()});
 $('back').addEventListener('click',()=>{$('sum').hidden=true;$('setup').hidden=false;scrollTo(0,0)});
-$('flip').addEventListener('click',async()=>{facing=facing==='user'?'environment':'user'; try{await startCam(); smooth=null;}catch(err){setCue('Could not switch camera','info')}});
-$('mute').addEventListener('click',()=>{voiceOn=!voiceOn; $('mute').textContent=voiceOn?'Voice on':'Voice off'; if(!voiceOn&&'speechSynthesis' in window) speechSynthesis.cancel();});
+$('flip').addEventListener('click',async()=>{facing=facing==='user'?'environment':'user'; try{await startCam(); sm2=sm3=null;}catch{setCue('Could not switch camera','info')}});
+$('mute').addEventListener('click',()=>{voiceOn=!voiceOn; $('mute').textContent=voiceOn?'Voice on':'Voice off'; if(!voiceOn) try{speechSynthesis.cancel()}catch{}});
 document.addEventListener('visibilitychange',async()=>{ if(document.visibilityState==='visible' && running){ try{ wake=await navigator.wakeLock?.request('screen'); }catch{} } });
 }
 </script>
