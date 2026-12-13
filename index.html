@@ -65,7 +65,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 #vid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #cv{position:absolute;inset:0;width:100%;height:100%}
 .hud{position:absolute;left:0;right:0;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:max(12px,env(safe-area-inset-top)) 14px 0}
-.chip{background:rgba(14,17,22,.78);backdrop-filter:blur(6px);border-radius:14px;padding:8px 14px}
+.chip{cursor:default;background:rgba(14,17,22,.78);backdrop-filter:blur(6px);border-radius:14px;padding:8px 14px}
 .chip small{display:block;color:var(--mute);font-size:12px}
 #exName{font:700 24px/1.1 "Barlow Condensed",sans-serif}
 .score{text-align:right}
@@ -164,26 +164,27 @@ function frontLeg(p){
 // Sources: Back Squat Assessment (Myer et al. 2014), Exercise-Correction (NgoQuocBao1010), LearnOpenCV squat analyzer,
 // Pūioio rep counter (Kaneko et al. 2023), NASM push-up checkpoints.
 const LV = {
-  beginner:{sqPass:70, sqFront:90, sqHip:[10,50], sqShin:45, lunTorso:25, plank:163, push:163, curlArm:40, curlSwing:15, curlPeak:60},
-  pro:     {sqPass:80, sqFront:100, sqHip:[15,50], sqShin:32, lunTorso:18, plank:168, push:168, curlArm:30, curlSwing:10, curlPeak:50},
+  beginner:{sqPass:70, sqFront:80, sqHip:[10,50], sqShin:45, lunTorso:25, plank:163, push:163, curlArm:40, curlSwing:15, curlPeak:60},
+  pro:     {sqPass:80, sqFront:90, sqHip:[15,50], sqShin:32, lunTorso:18, plank:168, push:168, curlArm:30, curlSwing:10, curlPeak:50},
 };
 const FEET_DOWN=0.3, KNEE_FLOOR=0.35;   // in torso lengths
 
-function legRules(c,M,ph,B,{sym,dropMin,floorKnee=true,shift=0.8}){
+// nearOnly: in a side view the far leg is hidden behind the near one and its landmarks are guesses, so judge the near leg only
+function legRules(c,M,ph,B,{sym,dropMin,floorKnee=true,shift=1.0,nearOnly=false}){
   const r=[];
-  if(M.footUp>FEET_DOWN) r.push('Keep both feet on the floor');
-  if(Math.abs(M.kL-M.kR)>sym) r.push('Bend both knees together');
-  if(floorKnee && M.kneeFloor<KNEE_FLOOR) r.push('Stay on your feet, a knee went down');
+  if((nearOnly?M.footUpNear:M.footUp)>FEET_DOWN) r.push('Keep both feet on the floor');
+  if(!nearOnly && Math.abs(M.kL-M.kR)>sym) r.push('Bend both knees together');
+  if(floorKnee && (nearOnly?M.kneeFloorNear:M.kneeFloor)<KNEE_FLOOR) r.push('Stay on your feet, a knee went down');
   if(M.shift>shift) r.push('Stay in one spot');
   if(ph==='bottom' && M.drop<dropMin) r.push("Hips didn't drop, that wasn't a squat");
   return r;
 }
 const EX = {
-  squat:{name:'Squat', blurb:'Side view · depth, back, knees', view:'side', stand:true,
-    tip:'Stand side-on to the camera, 2–3 m away, phone at hip height. Head to feet in view.',
+  squat:{name:'Squat', blurb:'Side or front view · auto', view:'side', stand:true, squatAuto:true,
+    tip:'Side-on is best for depth and back angle; facing the camera works too and checks your knees. 2–3 m away, phone at hip height, head to feet in view.',
     need:['sh','hip','kn','an'], top:30, start:38, deep:T=>T.sqPass, partial:'Lower your hips, go deeper', notTop:'Stand all the way up',
     depth:(c,s)=>fromVert(c.p[s.hip],c.p[s.kn]), label:d=>`Thigh ${Math.round(d)}°`, focus:'kn',
-    valid:(c,s,ph,B,M)=>{ const r=legRules(c,M,ph,B,{sym:35,dropMin:0.3}); if(M.trunk>75) r.push("That's a forward bend, not a squat"); return r; },
+    valid:(c,s,ph,B,M)=>{ const r=legRules(c,M,ph,B,{dropMin:0.3,nearOnly:true}); if(M.trunk>75) r.push("That's a forward bend, not a squat"); return r; },
     check(c,s,ph,T){ const o=[], p=c.p; if(ph==='top') return o;
       const trunk=fromVert(p[s.hip],p[s.sh]), shin=fromVert(p[s.kn],p[s.an]), thigh=fromVert(p[s.hip],p[s.kn]);
       if(trunk>T.sqHip[1]) o.push({m:'Chest up, you\'re folding forward',j:['sh','hip']});
@@ -191,9 +192,9 @@ const EX = {
       if(shin>T.sqShin) o.push({m:'Knees going too far over toes',j:['kn','an']});
       if(thigh>100) o.push({m:'Too deep, stop around parallel',j:['hip','kn']});
       return o }},
-  squatFront:{name:'Squat front', blurb:'Front view · stance, knee cave, hips level', view:'front', stand:true, both:true,
+  squatFront:{name:'Squat front', blurb:'Front view · stance, knee cave, hips level', view:'front', stand:true, both:true, squatAuto:true,
     tip:'Face the camera, 2–3 m away, phone at hip height. Head to feet in view.',
-    need:['sh','hip','kn','an','toe'], top:25, start:35, deep:T=>T.sqFront, partial:'Go deeper, thighs to parallel', notTop:'Stand all the way up',
+    need:['sh','hip','kn','an','toe'], top:30, start:40, deep:T=>T.sqFront, partial:'Go deeper, thighs to parallel', notTop:'Stand all the way up',
     depth:(c,s,M)=>180-(M.kL+M.kR)/2, label:d=>`Knees ${Math.round(180-d)}°`, focus:null,
     valid:(c,s,ph,B,M)=>legRules(c,M,ph,B,{sym:25,dropMin:0.3}),
     check(c,s,ph,T,B){ const o=[], p=c.p;
@@ -270,7 +271,7 @@ $('model').value = store.get('model2','full');
 $('level').value = store.get('level','beginner');
 function renderEx(){
   $('ex').innerHTML = Object.entries(EX).map(([k,e])=>`<button data-k="${k}" aria-pressed="${k===exKey}"><span>${e.name}</span><small>${e.blurb}</small></button>`).join('');
-  $('tip').innerHTML = `<b>Camera setup</b>${EX[exKey].tip} Hold still in the start position for a second so it can calibrate.`;
+  $('tip').innerHTML = `<b>Camera setup</b>${EX[exKey].tip} Hold still in the start position for a second so it can calibrate. Tap the exercise name while training to see live numbers.`;
 }
 $('ex').addEventListener('click',e=>{const b=e.target.closest('button'); if(!b) return; exKey=b.dataset.k; store.set('ex',exKey); renderEx()});
 [['voice','voice'],['cam','cam'],['model','model2'],['level','level']].forEach(([id,k])=>$(id).addEventListener('change',e=>store.set(k,e.target.type==='checkbox'?(e.target.checked?'1':'0'):e.target.value)));
@@ -311,7 +312,8 @@ function sizeCanvas(){const r=Math.min(devicePixelRatio||1,2); cv.width=Math.rou
 addEventListener('resize',sizeCanvas);
 
 // ---------- session state ----------
-const HOLD=0.3, VOID_HOLD=0.25, LOST_RESET=1.5, MIN_REP=0.5, MAX_REP=15, CAL_STILL=0.15;
+const HOLD=0.3, VOID_HOLD=0.25, LOST_RESET=1.5, MIN_REP=0.5, MAX_REP=15, CAL_STILL=0.1, CAL_FALLBACK=2.5;
+let dbg=store.get('dbg','0')==='1';
 let S, sm2=null, sm3=null, f2=null, f3=null, running=false, lastT=-1, raf=0, side=L, T=LV.beginner;
 function resetSession(){
   S={phase:'top',armed:false,B:null,still:0,win:[],shWin:[],lost:0,repT:0,maxD:0,retMin:999,repIss:new Set(),persist:{},vPersist:{},voidWhy:null,
@@ -339,7 +341,7 @@ function finishRep(issue){
   else { setCue(hard[0],'bad',1800,true); say(hard[0],{force:true}); }
 }
 function rejectRep(why){
-  S.rejected.push(why);
+  S.rejected.push(why); S.lastVoid=why;
   setCue(`Not counted · ${why}`,'void',2000,true); say(`Not counted. ${why}`,{force:true});
 }
 function persistIssues(list,dt,store,hold){
@@ -353,21 +355,31 @@ function endRepState(){ S.phase='top'; S.repIss=new Set(); S.vPersist={}; S.void
 // baseline in the start position: body size, floor line, hip/shoulder height, hand/elbow spots
 function calibrate(c,s,a){
   const p=c.p, b={unit:Math.max(dist(c.shM,c.hipM),1), hipY:c.hipM.y, hipX:c.hipM.x, shY:c.shM.y,
-    floor:Math.max(c.footLow(L),c.footLow(R)), wristY:p[s.wr].y, wristX:p[s.wr].x, el:{x:p[s.el].x,y:p[s.el].y},
+    floor:Math.max(c.footLow(L),c.footLow(R)), floorNear:c.footLow(s), wristY:p[s.wr].y, wristX:p[s.wr].x, el:{x:p[s.el].x,y:p[s.el].y},
     trunk:fromVert(c.hipM,c.shM), hipTilt:p[23].y-p[24].y};
   if(!S.B){ S.B=b; return; }
   for(const k in b){ if(typeof b[k]==='number') S.B[k]+=a*(b[k]-S.B[k]); else { S.B[k].x+=a*(b[k].x-S.B[k].x); S.B[k].y+=a*(b[k].y-S.B[k].y);} }
 }
 
 function analyse(c,dt){
-  const e=EX[exKey], p=c.p, bad=new Set();
+  const p=c.p, bad=new Set();
+  let e=EX[exKey];
+  if(e.squatAuto){   // squats: follow whichever way you face instead of refusing to count
+    // how wide the shoulders and hips look relative to torso length: ~0.8 facing the camera, ~0.1 side-on
+    const tl=Math.max(dist(c.shM,c.hipM),1), wide=(Math.abs(p[11].x-p[12].x)+Math.abs(p[23].x-p[24].x))/2/tl;
+    const cand = wide>0.45?'front':wide<0.28?'side':null;
+    if(!S.view) S.view = cand || (exKey==='squatFront'?'front':'side');
+    if(cand && cand!==S.view){ S.viewT=(S.viewT||0)+dt; if(S.viewT>0.6){ S.view=cand; S.viewT=0; endRepState(); S.armed=false; S.B=null; S.topT=0; S.dS=null; } }
+    else S.viewT=0;
+    e = S.view==='front'?EX.squatFront:EX.squat;
+  }
   const s=pickSide(p,e);
   const ids=e.both?[...e.need.map(k=>L[k]),...e.need.map(k=>R[k])]:e.need.map(k=>s[k]);
   const lose=(sub,msg)=>{ S.lost+=dt; if(S.lost>LOST_RESET && S.phase!=='top'){ endRepState(); S.armed=false; } $('sub').textContent=sub; setCue(msg,'info',300); return {bad}; };
   if(!c.vis(ids, e.vis ?? (e.both?0.35:0.5))) return lose('Not fully in view', e.need.includes('an')?'Step back so your whole body is in frame':'Step back so your arm and hips are in frame');
-  if(p[0].v>0.5 && e.stand && e.view!=='any'){
+  if(p[0].v>0.5 && e.stand && e.view!=='any' && !e.squatAuto){
     const off=offsetAngle(p);
-    if(e.view==='side' && off>35) return lose(`Offset ${Math.round(off)}°`,'Turn side-on to the camera');
+    if(e.view==='side' && off>35) return lose(`Offset ${Math.round(off)}°`,`Turn side-on to the camera for ${e.name.toLowerCase()}s`);
     if(e.view==='front' && off<35) return lose(`Offset ${Math.round(off)}°`,'Face the camera');
   }
   const flat=fromVert(c.shM,c.anM);
@@ -376,9 +388,9 @@ function analyse(c,dt){
 
   // stillness over the last 0.5 s (for calibration): hips and shoulders stay within 8% of torso length
   const u0=S.B?S.B.unit:Math.max(dist(c.shM,c.hipM),1), now=performance.now();
-  S.win.push({t:now,x:c.hipM.x,y:c.hipM.y,sy:c.shM.y}); while(S.win.length && now-S.win[0].t>500) S.win.shift();
+  S.win.push({t:now,x:c.hipM.x,y:c.hipM.y,sy:c.shM.y}); while(S.win.length && now-S.win[0].t>400) S.win.shift();
   const rng=k=>{let lo=1e9,hi=-1e9; for(const q of S.win){ if(q[k]<lo)lo=q[k]; if(q[k]>hi)hi=q[k]; } return hi-lo;};
-  const steady=S.win.length>3 && now-S.win[0].t>350 && Math.max(rng('x'),rng('y'),rng('sy'))/u0<0.08;
+  const steady=S.win.length>3 && now-S.win[0].t>280 && Math.max(rng('x'),rng('y'),rng('sy'))/u0<0.12;
   S.still = steady ? S.still+dt : 0;
   S.shWin.push({t:now,y:c.shM.y}); while(S.shWin.length && now-S.shWin[0].t>1000) S.shWin.shift();
   const M={kL:c.joint(23,25,27), kR:c.joint(24,26,28), trunk:fromVert(c.hipM,c.shM), flat,
@@ -387,6 +399,7 @@ function analyse(c,dt){
     M.drop=(c.hipM.y-B.hipY)/B.unit; M.shift=Math.abs(c.hipM.x-B.hipX)/B.unit;
     M.footUp=Math.max(B.floor-c.footLow(L),B.floor-c.footLow(R))/B.unit;
     M.kneeFloor=Math.min(B.floor-p[25].y,B.floor-p[26].y)/B.unit;
+    M.footUpNear=(B.floorNear-c.footLow(s))/B.unit; M.kneeFloorNear=(B.floorNear-p[s.kn].y)/B.unit;
   }
   const mark=x=>x.j.forEach(j=>{ if(x.both){bad.add(L[j]);bad.add(R[j]);} else bad.add((x.side||s)[j]); });
 
@@ -401,9 +414,11 @@ function analyse(c,dt){
   }
 
   // ---- rep state machine (forward-only, as in Pūioio) ----
-  const d=e.depth(c,s,M), deep=e.deep(T);
+  const dRaw=e.depth(c,s,M); S.dS = S.dS==null ? dRaw : S.dS+Math.min(1,dt*25)*(dRaw-S.dS);   // ~40 ms smoothing on the rep signal
+  const d=S.dS, deep=e.deep(T);
   if(S.phase==='top'){
-    if(d<e.top && S.still>CAL_STILL){ calibrate(c,s,S.B?0.15:1); S.armed=true; }
+    S.topT = d<e.top ? (S.topT||0)+dt : 0;
+    if(d<e.top && (S.still>CAL_STILL || (!S.armed && S.topT>CAL_FALLBACK))){ calibrate(c,s,S.B?0.15:1); S.armed=true; }
     if(S.armed && d>e.start){ S.phase='moving'; S.repT=0; S.maxD=d; S.retMin=999; S.repIss=new Set(); S.vPersist={}; S.voidWhy=null; }
   } else {
     S.repT+=dt; if(d>S.maxD) S.maxD=d;
@@ -417,7 +432,7 @@ function analyse(c,dt){
       else if(S.repT<MIN_REP) rejectRep('Too fast to be a real rep');
       else finishRep(S.phase==='bottom'?null:e.partial);
       endRepState();
-    } else if(S.phase==='bottom' && S.retMin<999 && S.retMin>e.top && d>S.retMin+25){
+    } else if(S.phase==='bottom' && S.retMin<999 && S.retMin>e.top+5 && d>S.retMin+30){
       if(S.voidWhy) rejectRep(S.voidWhy); else finishRep(e.notTop);
       S.phase='moving'; S.repT=0; S.maxD=d; S.retMin=999; S.repIss=new Set(); S.vPersist={}; S.voidWhy=null;
     } else if(S.repT>MAX_REP){ endRepState(); S.armed=false; }
@@ -432,7 +447,9 @@ function analyse(c,dt){
     setCue(!S.armed ? (S.B?e.notTop:'Hold the start position to calibrate').replace('Lower all the way down','Start with your arm straight')
       : S.phase==='bottom'?(e.upCue||'Now drive up') : S.phase==='moving'?'Keep going':'Ready','info',300);
   }
-  $('sub').textContent=e.label(d);
+  $('sub').textContent = dbg
+    ? `${e.squatAuto?S.view+' · ':''}${e.label(d)} · ${S.armed?'ready':'calibrating'} · ${S.phase}${M.drop!=null?` · drop ${M.drop.toFixed(2)}`:''}${M.footUpNear!=null?` · foot ${(e.view==='side'?M.footUpNear:M.footUp).toFixed(2)}`:''}${S.lastVoid?` · last: ${S.lastVoid}`:''}`
+    : (e.squatAuto?`${S.view==='front'?'Front':'Side'} view · `:'')+e.label(d);
   return {bad,focus:e.focus?s[e.focus]:null,label:e.focus?e.label(d).replace(/^\D+/,''):null};
 }
 const fmt=sec=>{sec=Math.floor(sec); return `${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`};
@@ -558,6 +575,7 @@ $('stop').addEventListener('click',stop);
 $('again').addEventListener('click',()=>{$('sum').hidden=true;$('setup').hidden=false;start()});
 $('back').addEventListener('click',()=>{$('sum').hidden=true;$('setup').hidden=false;scrollTo(0,0)});
 $('flip').addEventListener('click',async()=>{facing=facing==='user'?'environment':'user'; try{await startCam(); sm2=sm3=null; f2=f3=null; S.B=null; S.armed=false;}catch{setCue('Could not switch camera','info')}});
+$('exName').parentElement.addEventListener('click',()=>{dbg=!dbg; store.set('dbg',dbg?'1':'0');});
 $('mute').addEventListener('click',()=>{voiceOn=!voiceOn; $('mute').textContent=voiceOn?'Voice on':'Voice off'; if(!voiceOn) try{speechSynthesis.cancel()}catch{}});
 document.addEventListener('visibilitychange',async()=>{ if(document.visibilityState==='visible' && running){ try{ wake=await navigator.wakeLock?.request('screen'); }catch{} } });
 window.__fc={get S(){return S}};
